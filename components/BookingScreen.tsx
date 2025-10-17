@@ -10,6 +10,7 @@ import {
     TouchableOpacity,
     View,
 } from 'react-native';
+import MapPicker, { LocationData } from './MapPicker';
 
 /**
  * BookingScreen Component
@@ -21,6 +22,14 @@ export default function BookingScreen() {
   // Form state management
   const [startLocation, setStartLocation] = useState('');
   const [endLocation, setEndLocation] = useState('');
+  
+  // Location geocode data
+  const [startLocationData, setStartLocationData] = useState<LocationData | null>(null);
+  const [endLocationData, setEndLocationData] = useState<LocationData | null>(null);
+  
+  // Map picker visibility states
+  const [showStartMapPicker, setShowStartMapPicker] = useState(false);
+  const [showEndMapPicker, setShowEndMapPicker] = useState(false);
   
   // Date and Time states
   const [startDate, setStartDate] = useState(new Date());
@@ -102,6 +111,24 @@ export default function BookingScreen() {
   };
 
   /**
+   * Handle start location selection from map
+   */
+  const handleStartLocationSelect = (location: LocationData) => {
+    setStartLocationData(location);
+    setStartLocation(location.address);
+    setShowStartMapPicker(false);
+  };
+
+  /**
+   * Handle end location selection from map
+   */
+  const handleEndLocationSelect = (location: LocationData) => {
+    setEndLocationData(location);
+    setEndLocation(location.address);
+    setShowEndMapPicker(false);
+  };
+
+  /**
    * Closes the confirmation modal
    */
   const handleCloseModal = () => {
@@ -140,6 +167,22 @@ export default function BookingScreen() {
             value={startLocation}
             onChangeText={setStartLocation}
           />
+          <TouchableOpacity
+            className="bg-teal-500 rounded-xl px-4 py-3 mt-2 flex-row items-center justify-center"
+            onPress={() => setShowStartMapPicker(true)}
+            activeOpacity={0.7}
+          >
+            <Text className="text-white text-sm font-semibold">
+              📍 Pin on Map
+            </Text>
+          </TouchableOpacity>
+          {startLocationData && (
+            <View className="mt-2 bg-teal-50 rounded-lg px-3 py-2">
+              <Text className="text-xs text-teal-700">
+                Coordinates: {startLocationData.latitude.toFixed(6)}, {startLocationData.longitude.toFixed(6)}
+              </Text>
+            </View>
+          )}
         </View>
 
         {/* Start Date Section */}
@@ -203,6 +246,22 @@ export default function BookingScreen() {
             value={endLocation}
             onChangeText={setEndLocation}
           />
+          <TouchableOpacity
+            className="bg-teal-500 rounded-xl px-4 py-3 mt-2 flex-row items-center justify-center"
+            onPress={() => setShowEndMapPicker(true)}
+            activeOpacity={0.7}
+          >
+            <Text className="text-white text-sm font-semibold">
+              📍 Pin on Map
+            </Text>
+          </TouchableOpacity>
+          {endLocationData && (
+            <View className="mt-2 bg-teal-50 rounded-lg px-3 py-2">
+              <Text className="text-xs text-teal-700">
+                Coordinates: {endLocationData.latitude.toFixed(6)}, {endLocationData.longitude.toFixed(6)}
+              </Text>
+            </View>
+          )}
         </View>
 
         {/* End Date Section */}
@@ -301,6 +360,11 @@ export default function BookingScreen() {
                 <Text className="text-base text-gray-800 font-medium">
                   {startLocation}
                 </Text>
+                {startLocationData && (
+                  <Text className="text-xs text-gray-500 mt-1">
+                    📍 {startLocationData.latitude.toFixed(6)}, {startLocationData.longitude.toFixed(6)}
+                  </Text>
+                )}
                 <Text className="text-sm text-gray-600 mt-1">
                   📅 {formatDate(startDate)} at {formatTime(startTime)}
                 </Text>
@@ -317,6 +381,11 @@ export default function BookingScreen() {
                 <Text className="text-base text-gray-800 font-medium">
                   {endLocation}
                 </Text>
+                {endLocationData && (
+                  <Text className="text-xs text-gray-500 mt-1">
+                    📍 {endLocationData.latitude.toFixed(6)}, {endLocationData.longitude.toFixed(6)}
+                  </Text>
+                )}
                 <Text className="text-sm text-gray-600 mt-1">
                   📅 {formatDate(endDate)} at {formatTime(endTime)}
                 </Text>
@@ -336,6 +405,24 @@ export default function BookingScreen() {
           </View>
         </View>
       </Modal>
+
+      {/* Start Location Map Picker */}
+      <MapPicker
+        visible={showStartMapPicker}
+        onClose={() => setShowStartMapPicker(false)}
+        onSelectLocation={handleStartLocationSelect}
+        initialLocation={startLocationData || undefined}
+        title="Select Start Location"
+      />
+
+      {/* End Location Map Picker */}
+      <MapPicker
+        visible={showEndMapPicker}
+        onClose={() => setShowEndMapPicker(false)}
+        onSelectLocation={handleEndLocationSelect}
+        initialLocation={endLocationData || undefined}
+        title="Select End Location"
+      />
     </KeyboardAvoidingView>
   );
 }
