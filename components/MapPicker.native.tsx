@@ -1,18 +1,21 @@
 import * as Location from 'expo-location';
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
+  Animated,
   Keyboard,
   Modal,
   Platform,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
   View
 } from 'react-native';
-import { GooglePlacesAutocomplete } from 'react-native-google-places-autocomplete';
 import MapView, { Marker, PROVIDER_GOOGLE } from 'react-native-maps';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 interface MapPickerProps {
   visible: boolean;
@@ -29,10 +32,14 @@ export interface LocationData {
 }
 
 /**
- * MapPicker Component
+ * Enhanced MapPicker Component
  * 
- * Allows users to select a location on a map by tapping/pinning
- * Returns the geocode (latitude, longitude) and address
+ * Features:
+ * - Instant active search with autocomplete
+ * - Use Current Location button
+ * - Draggable pin with dynamic address updates
+ * - Teal-themed UI
+ * - Smooth animations and gestures
  */
 export default function MapPicker({
   visible,
@@ -50,8 +57,8 @@ export default function MapPicker({
   } : null);
   
   const [region, setRegion] = useState({
-    latitude: initialLocation?.latitude || 37.78825,
-    longitude: initialLocation?.longitude || -122.4324,
+    latitude: initialLocation?.latitude || 14.5995, // Manila, Philippines
+    longitude: initialLocation?.longitude || 120.9842,
     latitudeDelta: 0.0922,
     longitudeDelta: 0.0421,
   });
@@ -59,16 +66,39 @@ export default function MapPicker({
   const [address, setAddress] = useState<string>(initialLocation?.address || '');
   const [loading, setLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [showSearch, setShowSearch] = useState<boolean>(false);
+  const [gettingLocation, setGettingLocation] = useState(false);
+  const [searchSuggestions, setSearchSuggestions] = useState<any[]>([]);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const [searchLoading, setSearchLoading] = useState(false);
   const mapRef = useRef<MapView>(null);
+  const searchRef = useRef<any>(null);
+  const fadeAnim = useRef(new Animated.Value(0)).current;
 
-  // Check if we have a valid Google Places API key
-  const GOOGLE_PLACES_API_KEY = 'AIzaSyBETKPEg1qzesG3A3o6_Te1rLZzBVYNGsw'; // Replace with your API key
-  const hasValidApiKey = GOOGLE_PLACES_API_KEY && GOOGLE_PLACES_API_KEY !== 'AIzaSyBETKPEg1qzesG3A3o6_Te1rLZzBVYNGsw';
+  // Get API key from environment variables
+  const GOOGLE_PLACES_API_KEY = process.env.EXPO_PUBLIC_PLACES_API_KEY;
+  const hasValidApiKey = GOOGLE_PLACES_API_KEY && GOOGLE_PLACES_API_KEY !== 'your_google_places_api_key_here';
 
   useEffect(() => {
     if (visible) {
-      getCurrentLocation();
+      // Fade in animation
+      Animated.timing(fadeAnim, {
+        toValue: 1,
+        duration: 300,
+        useNativeDriver: true,
+      }).start();
+      
+      // Auto-focus search bar after a short delay
+      setTimeout(() => {
+        searchRef.current?.focus();
+      }, 500);
+      
+      // Get current location if no initial location
+      if (!initialLocation) {
+        getCurrentLocation();
+      }
+    } else {
+      // Reset animation
+      fadeAnim.setValue(0);
     }
   }, [visible]);
 
@@ -84,7 +114,6 @@ export default function MapPicker({
         setSelectedLocation(newLocation);
         setAddress(details.formatted_address || data.description || 'Selected location');
         setSearchQuery('');
-        setShowSearch(false);
         
         // Animate map to the selected location
         const newRegion = {
@@ -97,6 +126,11 @@ export default function MapPicker({
         mapRef.current?.animateToRegion(newRegion, 1000);
         
         Keyboard.dismiss();
+        
+        // Auto-confirm selection after a brief delay
+        setTimeout(() => {
+          handleConfirm();
+        }, 1500);
       } else {
         Alert.alert('Error', 'Unable to get location details for selected place.');
       }
@@ -107,21 +141,11 @@ export default function MapPicker({
   };
 
   /**
-   * Toggle search bar visibility
-   */
-  const toggleSearch = () => {
-    setShowSearch(!showSearch);
-    if (showSearch) {
-      setSearchQuery('');
-      Keyboard.dismiss();
-    }
-  };
-
-  /**
    * Get user's current location
    */
   const getCurrentLocation = async () => {
     try {
+      setGettingLocation(true);
       const { status } = await Location.requestForegroundPermissionsAsync();
       
       if (status !== 'granted') {
@@ -129,34 +153,39 @@ export default function MapPicker({
           'Permission Denied',
           'Please enable location permissions to use this feature.'
         );
+        setGettingLocation(false);
         return;
       }
 
-      const location = await Location.getCurrentPositionAsync({});
-      const newRegion = {
+      const location = await Location.getCurrentPositionAsync({
+        accuracy: Location.Accuracy.High,
+      });
+      
+      const newLocation = {
         latitude: location.coords.latitude,
         longitude: location.coords.longitude,
-        latitudeDelta: 0.0922,
-        longitudeDelta: 0.0421,
+      };
+      
+      const newRegion = {
+        ...newLocation,
+        latitudeDelta: 0.0122,
+        longitudeDelta: 0.0121,
       };
       
       setRegion(newRegion);
+      setSelectedLocation(newLocation);
       
-      // If no initial location, set current location as selected
-      if (!initialLocation) {
-        setSelectedLocation({
-          latitude: location.coords.latitude,
-          longitude: location.coords.longitude,
-        });
-        
-        // Get address for current location
-        await reverseGeocode(
-          location.coords.latitude,
-          location.coords.longitude
-        );
-      }
+      // Animate to current location
+      mapRef.current?.animateToRegion(newRegion, 1000);
+      
+      // Get address for current location
+      await reverseGeocode(newLocation.latitude, newLocation.longitude);
+      
     } catch (error) {
       console.error('Error getting location:', error);
+      Alert.alert('Error', 'Unable to get your current location. Please try again.');
+    } finally {
+      setGettingLocation(false);
     }
   };
 
@@ -164,6 +193,15 @@ export default function MapPicker({
    * Handle map press to pin location
    */
   const handleMapPress = async (event: any) => {
+    const { coordinate } = event.nativeEvent;
+    setSelectedLocation(coordinate);
+    await reverseGeocode(coordinate.latitude, coordinate.longitude);
+  };
+
+  /**
+   * Handle marker drag end
+   */
+  const handleMarkerDragEnd = async (event: any) => {
     const { coordinate } = event.nativeEvent;
     setSelectedLocation(coordinate);
     await reverseGeocode(coordinate.latitude, coordinate.longitude);
@@ -205,6 +243,90 @@ export default function MapPicker({
   };
 
   /**
+   * Search for places using Google Places API
+   */
+  const searchPlaces = async (query: string) => {
+    if (!hasValidApiKey || query.length < 2) {
+      setSearchSuggestions([]);
+      setShowSuggestions(false);
+      return;
+    }
+
+    setSearchLoading(true);
+    try {
+      const response = await fetch(
+        `https://maps.googleapis.com/maps/api/place/autocomplete/json?input=${encodeURIComponent(query)}&key=${GOOGLE_PLACES_API_KEY}&language=en`
+      );
+      const data = await response.json();
+      
+      if (data.predictions) {
+        setSearchSuggestions(data.predictions);
+        setShowSuggestions(true);
+      }
+    } catch (error) {
+      console.error('Error searching places:', error);
+    } finally {
+      setSearchLoading(false);
+    }
+  };
+
+  /**
+   * Get place details and navigate to location
+   */
+  const selectPlace = async (placeId: string, description: string) => {
+    if (!hasValidApiKey) return;
+
+    setSearchLoading(true);
+    setShowSuggestions(false);
+    setSearchQuery(description);
+
+    try {
+      const response = await fetch(
+        `https://maps.googleapis.com/maps/api/place/details/json?place_id=${placeId}&key=${GOOGLE_PLACES_API_KEY}`
+      );
+      const data = await response.json();
+      
+      if (data.result && data.result.geometry) {
+        const location = data.result.geometry.location;
+        const newLocation = {
+          latitude: location.lat,
+          longitude: location.lng,
+        };
+        const newRegion = {
+          ...newLocation,
+          latitudeDelta: 0.0122,
+          longitudeDelta: 0.0121,
+        };
+        
+        setRegion(newRegion);
+        setSelectedLocation(newLocation);
+        setAddress(description);
+        
+        // Animate to selected location
+        mapRef.current?.animateToRegion(newRegion, 1000);
+      }
+    } catch (error) {
+      console.error('Error getting place details:', error);
+    } finally {
+      setSearchLoading(false);
+    }
+  };
+
+  /**
+   * Handle search input change with debouncing
+   */
+  const handleSearchChange = (text: string) => {
+    setSearchQuery(text);
+    
+    // Simple debouncing
+    setTimeout(() => {
+      if (text === searchQuery) {
+        searchPlaces(text);
+      }
+    }, 300);
+  };
+
+  /**
    * Confirm selected location
    */
   const handleConfirm = () => {
@@ -225,81 +347,91 @@ export default function MapPicker({
       visible={visible}
       animationType="slide"
       onRequestClose={onClose}
+      presentationStyle="fullScreen"
     >
-      <View style={styles.container}>
+      <SafeAreaView style={{ flex: 1 }}>
+        <Animated.View style={[styles.container, { opacity: fadeAnim }]}>
         {/* Header */}
         <View style={styles.header}>
           <TouchableOpacity onPress={onClose} style={styles.headerButton}>
-            <Text style={styles.headerButtonText}>Cancel</Text>
+            <Text style={styles.cancelText}>Cancel</Text>
           </TouchableOpacity>
           <Text style={styles.headerTitle}>{title}</Text>
-          <TouchableOpacity onPress={handleConfirm} style={styles.headerButton}>
-            <Text style={[styles.headerButtonText, styles.confirmText]}>Confirm</Text>
+          <TouchableOpacity 
+            onPress={handleConfirm} 
+            style={[styles.headerButton, styles.confirmButton]}
+            disabled={!selectedLocation}
+          >
+            <Text style={[
+              styles.confirmText, 
+              { opacity: selectedLocation ? 1 : 0.5 }
+            ]}>Confirm</Text>
           </TouchableOpacity>
         </View>
 
-        {/* Search Bar */}
+        {/* Custom Search Bar with Autocomplete */}
         <View style={styles.searchContainer}>
-          <TouchableOpacity 
-            style={styles.searchToggle}
-            onPress={toggleSearch}
-          >
-            <Text style={styles.searchToggleText}>
-              🔍 {showSearch ? 'Hide Search' : 'Search Places'}
-            </Text>
-          </TouchableOpacity>
-          
-          {showSearch && (
-            <View style={styles.autocompleteContainer}>
-              {hasValidApiKey ? (
-                <GooglePlacesAutocomplete
+          {hasValidApiKey ? (
+            <View style={styles.searchWrapper}>
+              <View style={styles.searchInputContainer}>
+                <TextInput
+                  style={[styles.searchInput, { flex: 1 }]}
                   placeholder="Search for a place..."
-                  onPress={handlePlaceSelect}
-                  query={{
-                    key: 'AIzaSyBETKPEg1qzesG3A3o6_Te1rLZzBVYNGsw',
-                    language: 'en',
-                  }}
-                  fetchDetails={true}
-                  styles={{
-                    textInput: styles.searchInput,
-                    listView: styles.suggestionsList,
-                    row: styles.suggestionRow,
-                    description: styles.suggestionText,
-                  }}
-                  textInputProps={{
-                    value: searchQuery,
-                    onChangeText: setSearchQuery,
-                    autoFocus: true,
-                    returnKeyType: 'search',
-                  }}
-                  enablePoweredByContainer={false}
-                  debounce={300}
-                  onFail={(error) => {
-                    console.error('GooglePlacesAutocomplete error:', error);
-                  }}
-                  onNotFound={() => {
-                    console.log('No results found');
-                  }}
+                  placeholderTextColor="#9CA3AF"
+                  value={searchQuery}
+                  onChangeText={handleSearchChange}
+                  onFocus={() => setShowSuggestions(searchSuggestions.length > 0)}
                 />
-              ) : (
-                <View style={styles.apiKeyWarning}>
-                  <Text style={styles.warningText}>
-                    ⚠️ Google Places API key required
-                  </Text>
-                  <Text style={styles.warningSubtext}>
-                    Please add your API key to enable place search.
-                    See AUTOCOMPLETE_SETUP.md for instructions.
-                  </Text>
-                  <TextInput
-                    style={styles.searchInput}
-                    placeholder="Search disabled - API key required"
-                    editable={false}
-                    value=""
+                {searchLoading && (
+                  <ActivityIndicator 
+                    size="small" 
+                    color="#008080" 
+                    style={styles.searchLoader}
                   />
-                </View>
+                )}
+              </View>
+              
+              {showSuggestions && searchSuggestions.length > 0 && (
+                <ScrollView 
+                  style={styles.suggestionsContainer}
+                  keyboardShouldPersistTaps="handled"
+                >
+                  {searchSuggestions.map((suggestion, index) => (
+                    <TouchableOpacity
+                      key={suggestion.place_id || index}
+                      style={styles.suggestionItem}
+                      onPress={() => selectPlace(suggestion.place_id, suggestion.description)}
+                    >
+                      <Text style={styles.suggestionText}>
+                        {suggestion.description}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
               )}
             </View>
+          ) : (
+            <View style={styles.apiKeyWarning}>
+              <Text style={styles.warningText}>⚠️ Google Places API key required</Text>
+              <Text style={styles.warningSubtext}>
+                Please add your API key to the .env file to enable place search.
+              </Text>
+            </View>
           )}
+        </View>
+
+        {/* Use Current Location Button */}
+        <View style={styles.locationButtonContainer}>
+          <TouchableOpacity
+            style={[styles.locationButton, gettingLocation && styles.locationButtonDisabled]}
+            onPress={getCurrentLocation}
+            disabled={gettingLocation}
+          >
+            <Text style={styles.locationButtonIcon}>📍</Text>
+            <Text style={styles.locationButtonText}>
+              {gettingLocation ? 'Getting Location...' : 'Use Current Location'}
+            </Text>
+          </TouchableOpacity>
         </View>
 
         {/* Map */}
@@ -310,14 +442,18 @@ export default function MapPicker({
           region={region}
           onPress={handleMapPress}
           showsUserLocation
-          showsMyLocationButton
+          showsMyLocationButton={false}
+          mapType="standard"
+          toolbarEnabled={false}
         >
           {selectedLocation && (
             <Marker
               coordinate={selectedLocation}
-              pinColor="teal"
+              pinColor="#008080"
               title="Selected Location"
               description={address}
+              draggable={true}
+              onDragEnd={handleMarkerDragEnd}
             />
           )}
         </MapView>
@@ -325,23 +461,28 @@ export default function MapPicker({
         {/* Address Display */}
         {selectedLocation && (
           <View style={styles.addressContainer}>
-            <Text style={styles.addressLabel}>Selected Location:</Text>
-            <Text style={styles.addressText}>
-              {loading ? 'Getting address...' : address}
-            </Text>
+            <View style={styles.addressHeader}>
+              <Text style={styles.addressLabel}>📍 Selected Location</Text>
+              {loading && <Text style={styles.loadingText}>Getting address...</Text>}
+            </View>
+            <Text style={styles.addressText}>{address}</Text>
             <Text style={styles.coordinatesText}>
-              📍 {selectedLocation.latitude.toFixed(6)}, {selectedLocation.longitude.toFixed(6)}
+              {selectedLocation.latitude.toFixed(6)}, {selectedLocation.longitude.toFixed(6)}
             </Text>
+            <Text style={styles.dragHint}>💡 Drag the pin to adjust location</Text>
           </View>
         )}
 
         {/* Instructions */}
-        <View style={styles.instructionsContainer}>
-          <Text style={styles.instructionsText}>
-            Tap anywhere on the map to pin your location
-          </Text>
-        </View>
-      </View>
+        {!selectedLocation && (
+          <View style={styles.instructionsContainer}>
+            <Text style={styles.instructionsText}>
+              Search for a place above or tap anywhere on the map to select a location
+            </Text>
+          </View>
+        )}
+      </Animated.View>
+      </SafeAreaView>
     </Modal>
   );
 }
@@ -349,7 +490,7 @@ export default function MapPicker({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: '#F9FAFB',
   },
   header: {
     flexDirection: 'row',
@@ -360,83 +501,143 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     backgroundColor: '#fff',
     borderBottomWidth: 1,
-    borderBottomColor: '#e5e5e5',
+    borderBottomColor: '#E5E7EB',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 3,
   },
   headerButton: {
     paddingVertical: 8,
     paddingHorizontal: 12,
   },
-  headerButtonText: {
+  cancelText: {
     fontSize: 16,
     color: '#6B7280',
+    fontWeight: '500',
+  },
+  confirmButton: {
+    backgroundColor: '#008080',
+    borderRadius: 8,
   },
   confirmText: {
-    color: '#14B8A6',
+    color: '#FFFFFF',
     fontWeight: '600',
+    fontSize: 16,
   },
   headerTitle: {
     fontSize: 18,
     fontWeight: '600',
     color: '#1F2937',
   },
-  map: {
-    flex: 1,
-  },
   searchContainer: {
     backgroundColor: '#fff',
     paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: '#e5e5e5',
-  },
-  searchToggle: {
-    backgroundColor: '#14B8A6',
     paddingVertical: 12,
-    paddingHorizontal: 16,
-    borderRadius: 8,
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  searchToggleText: {
-    color: '#fff',
-    fontSize: 16,
-    fontWeight: '600',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E5E7EB',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 2,
+    elevation: 2,
   },
   autocompleteContainer: {
     zIndex: 1000,
     elevation: 1000,
   },
-  searchInput: {
-    borderWidth: 1,
-    borderColor: '#D1D5DB',
-    borderRadius: 8,
+  textInputContainer: {
+    backgroundColor: 'transparent',
+    borderTopWidth: 0,
+    borderBottomWidth: 0,
+  },
+  googleContainer: {
+    flex: 1,
+  },
+  googleTextInputContainer: {
+    backgroundColor: 'transparent',
+    borderTopWidth: 0,
+    borderBottomWidth: 0,
+    borderLeftWidth: 0,
+    borderRightWidth: 0,
+    marginLeft: 40,
+    marginRight: 10,
+  },
+  googleTextInput: {
+    backgroundColor: '#fff',
+    color: '#1F2937',
+    fontSize: 16,
+    borderRadius: 12,
     paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingVertical: 14,
+    borderWidth: 2,
+    borderColor: '#008080',
+  },
+  searchInput: {
+    borderWidth: 2,
+    borderColor: '#008080',
+    borderRadius: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
     fontSize: 16,
     backgroundColor: '#fff',
+    color: '#1F2937',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.1,
+    shadowRadius: 2,
+    elevation: 2,
+  },
+  searchIcon: {
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingLeft: 12,
+  },
+  searchIconText: {
+    fontSize: 18,
+    color: '#008080',
   },
   suggestionsList: {
     backgroundColor: '#fff',
     borderWidth: 1,
-    borderColor: '#e5e5e5',
+    borderColor: '#E5E7EB',
     borderTopWidth: 0,
-    maxHeight: 200,
+    borderRadius: 12,
+    borderTopLeftRadius: 0,
+    borderTopRightRadius: 0,
+    maxHeight: 250,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.1,
+    shadowRadius: 8,
+    elevation: 5,
   },
   suggestionRow: {
     backgroundColor: '#fff',
-    paddingVertical: 12,
+    paddingVertical: 14,
     paddingHorizontal: 16,
     borderBottomWidth: 1,
-    borderBottomColor: '#f3f4f6',
+    borderBottomColor: '#F3F4F6',
   },
   suggestionText: {
     fontSize: 16,
     color: '#1F2937',
+    lineHeight: 22,
+  },
+  emptyContainer: {
+    padding: 16,
+    alignItems: 'center',
+  },
+  emptyText: {
+    fontSize: 14,
+    color: '#6B7280',
+    fontStyle: 'italic',
   },
   apiKeyWarning: {
     backgroundColor: '#FEF3C7',
     padding: 16,
-    borderRadius: 8,
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: '#F59E0B',
     marginBottom: 8,
@@ -452,40 +653,139 @@ const styles = StyleSheet.create({
     color: '#92400E',
     marginBottom: 12,
   },
+  locationButtonContainer: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    backgroundColor: '#fff',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E5E7EB',
+  },
+  locationButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#008080',
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    borderRadius: 12,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  locationButtonDisabled: {
+    backgroundColor: '#9CA3AF',
+    opacity: 0.7,
+  },
+  locationButtonIcon: {
+    fontSize: 18,
+    marginRight: 8,
+  },
+  locationButtonText: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  map: {
+    flex: 1,
+  },
   addressContainer: {
     backgroundColor: '#fff',
-    padding: 16,
+    padding: 20,
     borderTopWidth: 1,
-    borderTopColor: '#e5e5e5',
+    borderTopColor: '#E5E7EB',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: -2 },
     shadowOpacity: 0.1,
-    shadowRadius: 4,
+    shadowRadius: 8,
     elevation: 5,
   },
+  addressHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
   addressLabel: {
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '600',
-    color: '#14B8A6',
-    marginBottom: 4,
+    color: '#008080',
+  },
+  loadingText: {
+    fontSize: 12,
+    color: '#6B7280',
+    fontStyle: 'italic',
   },
   addressText: {
     fontSize: 16,
     color: '#1F2937',
-    marginBottom: 4,
+    marginBottom: 6,
+    lineHeight: 22,
   },
   coordinatesText: {
     fontSize: 14,
     color: '#6B7280',
+    marginBottom: 8,
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+  },
+  dragHint: {
+    fontSize: 12,
+    color: '#008080',
+    fontStyle: 'italic',
+    textAlign: 'center',
   },
   instructionsContainer: {
     backgroundColor: '#F0FDFA',
-    padding: 12,
+    padding: 16,
     alignItems: 'center',
+    borderTopWidth: 1,
+    borderTopColor: '#B2F5EA',
   },
   instructionsText: {
     fontSize: 14,
-    color: '#14B8A6',
+    color: '#008080',
     textAlign: 'center',
+    fontWeight: '500',
+  },
+  searchWrapper: {
+    position: 'relative',
+    zIndex: 1000,
+  },
+  searchInputContainer: {
+    position: 'relative',
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  searchLoader: {
+    position: 'absolute',
+    right: 16,
+  },
+  suggestionsContainer: {
+    position: 'absolute',
+    top: '100%',
+    left: 0,
+    right: 0,
+    backgroundColor: '#fff',
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    borderTopWidth: 0,
+    borderRadius: 12,
+    borderTopLeftRadius: 0,
+    borderTopRightRadius: 0,
+    maxHeight: 250,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.1,
+    shadowRadius: 8,
+    elevation: 5,
+    zIndex: 1001,
+  },
+  suggestionItem: {
+    backgroundColor: '#fff',
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F3F4F6',
   },
 });
